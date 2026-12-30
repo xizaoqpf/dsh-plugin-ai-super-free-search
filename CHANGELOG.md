@@ -81,6 +81,7 @@
 - 使用已保存的代理凭据对照验证：代理开启时抓取走 `jina`，关闭时回退 `direct_html`；
   搜索均走 `tinyfish`。
 
-### 发布资产
+### 发布与分发
 
-- `dsh-plugin-ai-super-free-search-0.3.0.tgz`
+- npm 官方源：`dsh-plugin-ai-super-free-search@0.3.0`
+- GitHub Release：`dsh-plugin-ai-super-free-search-0.3.0.tgz`

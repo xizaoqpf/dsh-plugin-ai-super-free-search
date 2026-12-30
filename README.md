@@ -16,21 +16,29 @@
 
 ## 安装
 
-本插件是 **bundle**：安装后它会把 `cordis.patch.yml` 作为一层配置补丁叠进 profile，并插入自己的插件行。本 fork 尚未发布到 npm，请用 GitHub Release 的 tgz、GitHub 仓库或本地 checkout 安装：
+本插件是 **bundle**：安装后它会把 `cordis.patch.yml` 作为一层配置补丁叠进 profile，并插入自己的插件行。本插件已发布到 npm 官方源，包名为 `dsh-plugin-ai-super-free-search`。
+
+### 推荐：在 DSH 中添加插件
+
+打开 DSH 侧栏的 **插件** 页面（或 **设置 → 插件管理**），点击 **添加插件**，在包名输入框中直接输入：
+
+```text
+dsh-plugin-ai-super-free-search
+```
+
+选择 **安装**；安装完成后按提示选择 **立即启用**，或稍后在插件页面启用。
+
+### 备选：通过 dsh 命令安装
 
 ```sh
-# 0. 如果之前装过上游或旧包名，先卸载，避免两个插件争抢 web_search / web_fetch
-dsh plugin --profile <profile> remove dsh-plugin-ai-super-search
-
-# ① 从 GitHub Release 的 tarball 安装（推荐）
-dsh plugin --profile <profile> add ./dsh-plugin-ai-super-free-search-0.3.0.tgz
-
-# ② 从本地 checkout 安装（开发用）
-dsh plugin --profile <profile> add /path/to/dsh-plugin-ai-super-free-search
-
-# ③ 从 GitHub 安装
-dsh plugin --profile <profile> add github:xizaoqpf/dsh-plugin-ai-super-free-search
+dsh plugin --profile <profile> add dsh-plugin-ai-super-free-search
 ```
+
+> 如果此前安装过旧包名 `dsh-plugin-ai-super-search`，请先卸载，避免两个插件同时争抢 `web_search` / `web_fetch`：
+>
+> ```sh
+> dsh plugin --profile <profile> remove dsh-plugin-ai-super-search
+> ```
 
 `dsh plugin` 就是转发给 profile 目录里的 pnpm，所以 pnpm 的动词都能用。因为包声明了 `dsh.bundle`，装完它会自动被追加进 profile 的 `dsh.profile.bundles`：
 
@@ -74,7 +82,7 @@ dsh plugin --profile <profile> remove dsh-plugin-ai-super-free-search
 error: profile "desktop" is managed exclusively by the Electron application
 ```
 
-所以在桌面端请用 **设置 → 插件管理器** 安装/启停；`dsh plugin` 用于其它 profile（`web` / `acp` / `headless` / 自建 profile）。
+所以在桌面端请用 **设置 → 插件管理 → 添加插件** 安装/启停；`dsh plugin` 用于其它 profile（`web` / `acp` / `headless` / 自建 profile）。
 
 从 Git 安装同样直接加载 `src/` 中的 JavaScript，无需执行 `prepare` 或为构建脚本配置 `allowBuilds`。
 
