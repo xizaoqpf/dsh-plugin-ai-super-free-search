@@ -1,5 +1,5 @@
 /**
- * dsh-plugin-ai-super-search — 浏览器端客户端扩展
+ * dsh-plugin-ai-super-free-search — 浏览器端客户端扩展
  *
  * 在 DSH 设置页侧栏注册「AI 超级搜索 (免 Token)」分区，提供图形化配置：
  *   1. TinyFish API Key（官方承诺 Search 永久免费）
@@ -16,7 +16,7 @@
  */
 
 window.__ModuleLoader__.load({
-  id: 'dsh-plugin-ai-super-search',
+  id: 'dsh-plugin-ai-super-free-search',
   factory: (require) => {
     var module = { exports: {} };
     var exports = module.exports;
@@ -28,7 +28,7 @@ window.__ModuleLoader__.load({
 
     // ───────────────────────────── 样式 ─────────────────────────────
     /** 表单作用域：原生 placeholder / select 下拉项只能用样式表覆盖，故带一个类名。 */
-    const SCOPE = 'ai-super-search-scope';
+    const SCOPE = 'ai-super-free-search-scope';
 
     const C = {
       primary: 'var(--dsw-alias-label-primary, #0f172a)',
@@ -93,6 +93,8 @@ window.__ModuleLoader__.load({
       anysearchZone: 'ANYSEARCH_ZONE',
       jinaKey: 'DSH_JINA_API_KEY',
       engine: 'DSH_SEARCH_ENGINE',
+      jinaProxyEnabled: 'DSH_JINA_PROXY_ENABLED',
+      jinaProxyUrl: 'DSH_JINA_PROXY_URL',
     };
 
     /** 「前往获取 Key」直达按钮。 */
@@ -107,7 +109,7 @@ window.__ModuleLoader__.load({
 
     // ─────────────────────────── 容器 section ───────────────────────────
     function SuperSearchSection({ renderSlot }) {
-      return h('div', { style: S.wrap }, renderSlot('settings.ai-super-search.item'));
+      return h('div', { style: S.wrap }, renderSlot('settings.ai-super-free-search.item'));
     }
 
     // ──────────────────────────── 表单 ────────────────────────────
@@ -120,25 +122,52 @@ window.__ModuleLoader__.load({
         tinyfishKey: '', tinyfishBaseUrl: '',
         anysearchKey: '', anysearchBaseUrl: '', anysearchZone: 'cn',
         jinaKey: '', engine: '',
+        // '' = 用户尚未改动，勾选状态由已保存的代理配置回显
+        jinaProxyEnabled: '', jinaProxyUrl: '',
       });
+      const [localNote, setLocalNote] = useState('');
 
       const set = (k, v) => setFields((prev) => ({ ...prev, [k]: v }));
+      const proxyChecked = fields.jinaProxyEnabled === ''
+        ? snapshot.jinaProxyConfigured === true
+        : fields.jinaProxyEnabled === '1';
 
       const onSave = () => {
         const payload = {};
+        const unsetRefs = [];
+        setLocalNote('');
         for (const [k, ref] of Object.entries(REFS)) {
+          // 代理开关与地址不是密钥：开关始终写入；地址非空才写，关闭时移除地址，
+          // 这样下次打开设置页能凭「地址是否已配置」准确回显勾选状态。
+          if (k === 'jinaProxyEnabled') {
+            payload[ref] = proxyChecked ? '1' : '0';
+            continue;
+          }
+          if (k === 'jinaProxyUrl') {
+            const proxyUrl = String(fields.jinaProxyUrl || '').trim();
+            if (proxyChecked) {
+              if (proxyUrl.length === 0 && snapshot.jinaProxyConfigured !== true) {
+                setLocalNote('❌ 已勾选使用代理，请先填写代理地址。');
+                return;
+              }
+              if (proxyUrl.length > 0) payload[ref] = proxyUrl;
+            } else {
+              unsetRefs.push(ref);
+            }
+            continue;
+          }
           const value = String(fields[k] || '').trim();
           if (value.length > 0) payload[ref] = value;
         }
-        void save(payload);
-        // 保存后立即清空密钥输入，避免明文停留在界面上
-        setFields((prev) => ({ ...prev, tinyfishKey: '', anysearchKey: '', jinaKey: '' }));
+        void save(payload, unsetRefs);
+        // 清空密钥与代理输入；代理勾选状态回到「按已保存配置回显」
+        setFields((prev) => ({ ...prev, tinyfishKey: '', anysearchKey: '', jinaKey: '', jinaProxyEnabled: '', jinaProxyUrl: '' }));
       };
 
       const noteStyle = {
         marginTop: 12, fontSize: 12.5, lineHeight: 1.6,
-        color: String(snapshot.note).startsWith('✅') ? C.ok
-          : String(snapshot.note).startsWith('❌') ? C.err : C.warn,
+        color: String(localNote || snapshot.note).startsWith('✅') ? C.ok
+          : String(localNote || snapshot.note).startsWith('❌') ? C.err : C.warn,
       };
 
       return h('div', { style: S.wrap, className: SCOPE },
@@ -218,22 +247,40 @@ window.__ModuleLoader__.load({
             }),
             h('div', { style: S.footRow },
               h('div', { style: S.hint }, '用于网页正文提取与搜索的备用通道。'),
-              h(GetKeyLink, { href: SIGNUP.jina, label: '前往 Jina 官网 →' }))),
+              h(GetKeyLink, { href: SIGNUP.jina, label: '前往 Jina 官网 →' })),
+            h('div', { style: S.row },
+              h('label', { style: { display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, color: C.secondary, cursor: 'pointer' } },
+                h('input', {
+                  type: 'checkbox',
+                  checked: proxyChecked,
+                  onChange: (e) => set('jinaProxyEnabled', e.target.checked ? '1' : '0'),
+                }),
+                '使用代理访问 Jina')),
+            h('div', { style: S.row },
+              h('span', { style: S.label }, '代理地址'),
+              h('input', {
+                style: S.input,
+                placeholder: snapshot.jinaProxyConfigured ? '已保存（留空保持不变）' : 'http://127.0.0.1:7890',
+                value: fields.jinaProxyUrl,
+                onChange: (e) => set('jinaProxyUrl', e.target.value),
+                disabled: !proxyChecked,
+              })),
+            h('div', { style: S.hint }, '仅对 Jina 请求生效（r.jina.ai / s.jina.ai），其它搜索后端仍直连。')),
 
           // 操作
           h('div', { style: S.btnRow },
             h('button', { style: { ...S.btn, opacity: snapshot.saving ? 0.6 : 1 }, disabled: snapshot.saving, onClick: onSave },
               snapshot.saving ? '保存中…' : '保存搜索配置'),
-            h('button', { style: S.btnGhost, onClick: () => { void reset(); setFields({ tinyfishKey: '', tinyfishBaseUrl: '', anysearchKey: '', anysearchBaseUrl: '', anysearchZone: 'cn', jinaKey: '', engine: '' }); } },
+            h('button', { style: S.btnGhost, onClick: () => { void reset(); setLocalNote(''); setFields({ tinyfishKey: '', tinyfishBaseUrl: '', anysearchKey: '', anysearchBaseUrl: '', anysearchZone: 'cn', jinaKey: '', engine: '', jinaProxyEnabled: '', jinaProxyUrl: '' }); } },
               '清除已保存配置')),
 
-          snapshot.note ? h('div', { style: noteStyle }, snapshot.note) : null
+          (localNote || snapshot.note) ? h('div', { style: noteStyle }, localNote || snapshot.note) : null
         )
       );
     }
 
     // ───────────────────────────── 插件主体 ─────────────────────────────
-    const name = 'dsh-plugin-ai-super-search';
+    const name = 'dsh-plugin-ai-super-free-search';
 
     // cordis 的 ctx 是代理：读取未在 inject 中声明的服务会直接抛
     // `cannot get property "remote" without inject`，fiber 因此进入 failed 状态，
@@ -249,6 +296,7 @@ window.__ModuleLoader__.load({
         tinyfishConfigured: false,
         anysearchConfigured: false,
         jinaConfigured: false,
+        jinaProxyConfigured: false,
         saving: false,
         note: '',
       };
@@ -260,14 +308,16 @@ window.__ModuleLoader__.load({
         subscribe: (listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
       };
 
-      /** 询问凭据服务：三个 Key 各自的配置状态。 */
+      /** 询问凭据服务：Key 与 Jina 代理地址的配置状态（只回显状态，不读取明文值）。 */
       const refresh = async () => {
         if (typeof remote?.credentials?.describe !== 'function') {
           setSnapshot({ ...snapshot, note: '⚠ 凭据服务不可用（该部署可能未挂载 credentials）。' });
           return;
         }
         try {
-          const result = await remote.credentials.describe([REFS.tinyfishKey, REFS.anysearchKey, REFS.jinaKey]);
+          const result = await remote.credentials.describe([
+            REFS.tinyfishKey, REFS.anysearchKey, REFS.jinaKey, REFS.jinaProxyUrl,
+          ]);
           if (!result?.ok) return;
           const view = result.value || {};
           setSnapshot({
@@ -275,12 +325,13 @@ window.__ModuleLoader__.load({
             tinyfishConfigured: view[REFS.tinyfishKey]?.configured === true,
             anysearchConfigured: view[REFS.anysearchKey]?.configured === true,
             jinaConfigured: view[REFS.jinaKey]?.configured === true,
+            jinaProxyConfigured: view[REFS.jinaProxyUrl]?.configured === true,
           });
         } catch { /* 读取失败不打扰用户 */ }
       };
 
-      /** 把非空字段写入凭据服务（密钥永不进设置文档）。 */
-      const save = async (payload) => {
+      /** 把非空字段写入凭据服务（密钥永不进设置文档），并移除 unsetRefs 中列出的引用。 */
+      const save = async (payload, unsetRefs = []) => {
         if (typeof remote?.credentials?.set !== 'function') {
           setSnapshot({ ...snapshot, saving: false, note: '❌ 凭据服务不可用，无法保存。可改用环境变量配置。' });
           return;
@@ -290,6 +341,10 @@ window.__ModuleLoader__.load({
           for (const [ref, value] of Object.entries(payload)) {
             const result = await remote.credentials.set(ref, value);
             if (!result?.ok) throw new Error(result?.error?.message ?? `写入 ${ref} 失败`);
+          }
+          for (const ref of unsetRefs) {
+            const result = await remote.credentials.unset(ref);
+            if (!result?.ok) throw new Error(result?.error?.message ?? `清除 ${ref} 失败`);
           }
           setSnapshot({ ...snapshot, saving: false, note: '✅ 已加密保存，下次联网搜索立即生效。' });
         } catch (error) {
@@ -318,19 +373,19 @@ window.__ModuleLoader__.load({
         ctx.slots.register(
           {
             name: 'settings.section',
-            id: 'ai-super-search',
+            id: 'ai-super-free-search',
             order: 125,
             label: () => 'AI 超级搜索 (免 Token)',
-            children: { 'settings.ai-super-search.item': { kind: 'list', scope: 'root' } },
+            children: { 'settings.ai-super-free-search.item': { kind: 'list', scope: 'root' } },
           },
           SuperSearchSection,
         ));
 
-      ctx.slots.inject('settings.ai-super-search.item', () =>
+      ctx.slots.inject('settings.ai-super-free-search.item', () =>
         ctx.slots.register(
           {
-            name: 'settings.ai-super-search.item',
-            id: 'ai-super-search-form',
+            name: 'settings.ai-super-free-search.item',
+            id: 'ai-super-free-search-form',
             order: 0,
             inject: () => ({ hooks: { superSearchCard: store }, save, reset }),
           },
@@ -342,7 +397,7 @@ window.__ModuleLoader__.load({
           ctx.remote?.$on?.('credentials/reference-updated', () => { void refresh(); }),
           ctx.on?.('connection/reset', () => { void refresh(); }),
         ],
-        'ai-super-search: credential invalidations',
+        'ai-super-free-search: credential invalidations',
       );
 
       // 深色模式适配：原生 placeholder、select 下拉项、以及浏览器自动填充的
@@ -351,7 +406,7 @@ window.__ModuleLoader__.load({
       ctx.effect(() => {
         if (typeof document === 'undefined') return
         const style = document.createElement('style')
-        style.dataset.plugin = 'dsh-plugin-ai-super-search'
+        style.dataset.plugin = 'dsh-plugin-ai-super-free-search'
         style.textContent = [
           '.' + SCOPE + ' input::placeholder,',
           '.' + SCOPE + ' textarea::placeholder {',
@@ -370,7 +425,7 @@ window.__ModuleLoader__.load({
         ].join('\n')
         document.head.appendChild(style)
         return () => style.remove()
-      }, 'ai-super-search: field styles (dark mode)')
+      }, 'ai-super-free-search: field styles (dark mode)')
 
       void refresh();
     }

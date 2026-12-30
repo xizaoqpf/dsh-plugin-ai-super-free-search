@@ -16,10 +16,11 @@
 #      成本归零。provider 的 available() 恒为 true，因此即使没配
 #      TINYFISH_API_KEY 也不会把搜索能力切死，只会降级到抓取后端。
 #
-#      fetchProvider 一并写回：patch 是按行覆盖，漏写会丢掉原值。
+#      fetchProvider 切到本插件注册的 `jina`：内置 `web_fetch` 也改走
+#      Jina Reader → 直连 HTML 的免费链路。patch 是按行覆盖，漏写会丢掉原值。
 #
-#   2. 插入本插件的工具行：ai_super_search_web_search / _fetch_url /
-#      _local_files / _code。
+#   2. 插入本插件的插件行（不再额外注入 ai_super_search_* 工具，web_search /
+#      web_fetch 已由本插件同名接管，避免同一能力重复注入上下文）。
 #
 # 官方 dsh-base 里的原始声明（被本层覆盖）：
 #   - id: web
@@ -31,8 +32,8 @@
 - id: web
   config:
     searchProvider: tinyfish
-    fetchProvider: http
+    fetchProvider: jina
 
 - insert:
-    - id: ai-super-search
-      name: 'dsh-plugin-ai-super-search'
+    - id: ai-super-free-search
+      name: 'dsh-plugin-ai-super-free-search'

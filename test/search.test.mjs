@@ -1,16 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 
-import { createSearchService, isAllowedPath, isAddressBlocked, isBlockedHost, parseDdg, parseBing } from '../lib/search.js'
-
-test('allows paths inside a configured root and rejects sibling paths', () => {
-  const root = 'C:\\research\\workspace'
-  assert.equal(isAllowedPath('C:\\research\\workspace\\src', [root]), true)
-  assert.equal(isAllowedPath('C:\\research\\workspace-backup', [root]), false)
-})
+import { createSearchService, fetchText, isAddressBlocked, isBlockedHost, jinaProxyFromEnv, parseDdg, parseBing } from '../lib/search.js'
 
 test('blocks local and private hosts but allows a public host', () => {
   assert.equal(isBlockedHost('localhost'), true)
@@ -19,47 +10,8 @@ test('blocks local and private hosts but allows a public host', () => {
   assert.equal(isBlockedHost('example.com'), false)
 })
 
-test('searches local text files within the configured root', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'dsh-search-'))
-  try {
-    await writeFile(join(root, 'notes.md'), '# Note\nneedle appears here\n', 'utf8')
-    const service = createSearchService({ roots: [root] })
-    const result = await service.searchLocalFiles({ query: 'needle', directory: root, fileTypes: ['md'] })
-    assert.equal(result.results.length, 1)
-    assert.match(result.results[0].path, /notes\.md$/)
-  } finally {
-    await rm(root, { recursive: true, force: true })
-  }
-})
-
-test('searches code and returns matching line numbers', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'dsh-code-'))
-  try {
-    await writeFile(join(root, 'main.py'), 'def search_target():\n    return "ok"\n', 'utf8')
-    const service = createSearchService({ roots: [root] })
-    const result = await service.searchCode({ query: 'search_target', directory: root })
-    assert.equal(result.results.length, 1)
-    assert.equal(result.results[0].line, 1)
-    assert.equal(result.results[0].language, 'python')
-  } finally {
-    await rm(root, { recursive: true, force: true })
-  }
-})
-
-test('rejects a directory outside the configured root and closes idempotently', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'dsh-boundary-'))
-  try {
-    const service = createSearchService({ roots: [root] })
-    await assert.rejects(() => service.searchLocalFiles({ query: 'x', directory: tmpdir() }), /DSH_SEARCH_ROOTS/)
-    await service.close()
-    await service.close()
-  } finally {
-    await rm(root, { recursive: true, force: true })
-  }
-})
-
 test('rejects private URLs before making a network request', async () => {
-  const service = createSearchService({ roots: [process.cwd()] })
+  const service = createSearchService()
   await assert.rejects(() => service.fetchUrl({ url: 'http://127.0.0.1:9/' }), /本地或私网地址/)
   await service.close()
 })
@@ -71,6 +23,27 @@ test('benchmark net (proxy fake-ip) handling: allowed by default, blocked in str
   assert.equal(isAddressBlocked('127.0.0.1'), true)
   assert.equal(isAddressBlocked('10.1.2.3'), true)
   assert.equal(isAddressBlocked('169.254.1.1'), true)
+})
+
+test('Jina proxy switch only enables a valid http(s) proxy URL', () => {
+  assert.equal(jinaProxyFromEnv({}), '')
+  assert.equal(jinaProxyFromEnv({ DSH_JINA_PROXY_ENABLED: '0', DSH_JINA_PROXY_URL: 'http://127.0.0.1:10998' }), '')
+  assert.equal(jinaProxyFromEnv({ DSH_JINA_PROXY_ENABLED: '1', DSH_JINA_PROXY_URL: 'http://127.0.0.1:10998' }), 'http://127.0.0.1:10998')
+})
+
+test('fetchText attaches an undici ProxyAgent dispatcher only for a valid proxy', async (t) => {
+  const originalFetch = globalThis.fetch
+  const calls = []
+  globalThis.fetch = async (_url, options) => {
+    calls.push(options)
+    return new Response('ok', { status: 200, headers: { 'content-type': 'text/plain' } })
+  }
+  t.after(() => { globalThis.fetch = originalFetch })
+
+  await fetchText('http://1.1.1.1/', { proxy: 'http://127.0.0.1:10998' })
+  assert.ok(calls[0].dispatcher !== undefined, 'valid proxy should pass a dispatcher')
+  await fetchText('http://1.1.1.1/', { proxy: 'file:///tmp/not-a-proxy' })
+  assert.equal(calls[1].dispatcher, undefined, 'invalid proxy must not pass a dispatcher')
 })
 
 test('parses DDG lite markup with href before class and single quotes', () => {

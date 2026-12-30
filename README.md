@@ -1,8 +1,14 @@
-# dsh-plugin-ai-super-search
+# dsh-plugin-ai-super-free-search
 
-把 `ai_super_search` 的四个核心入口与免费搜索链路做成 DSH 全功能插件：**用纯免费通道（TinyFish / AnySearch / Bing 爬取 / Jina / DuckDuckGo）彻底顶替官方 DeepSeek 的付费搜索**，零 LLM 额外调用、零 Token 消耗。插件使用 Node 22 原生 `fetch` 与 `fs/promises`，不需要 Python 或额外运行时。
+> **Fork 说明**：本仓库是 [huguangyu666/dsh-plugin-ai-super-search](https://github.com/huguangyu666/dsh-plugin-ai-super-search) 的社区分叉，由 [xizaoqpf](https://github.com/xizaoqpf) 维护。包名、Cordis 插件 id 与设置面板标识已改为 `dsh-plugin-ai-super-free-search` / `ai-super-free-search`，避免与上游同名插件冲突。相对上游的主要改动（重复工具清理、同名工具接管、Jina 代理、重入修复等）见 [CHANGELOG.md](./CHANGELOG.md)。
+>
+> **许可证**：本 fork 采用 **MITNC-1.1**（`LicenseRef-MITNC-1.1`，source-available、非 OSI 开源，含对 Anthropic, Inc. 的排除条款），详见 [LICENSE](./LICENSE)；上游原始代码的 MIT 版权与许可声明保留在 [NOTICE](./NOTICE)。
 
-- 包名：`dsh-plugin-ai-super-search`
+把免费搜索链路做成 DSH 全功能插件：**用纯免费通道（TinyFish / AnySearch / Bing 爬取 / Jina / DuckDuckGo）彻底顶替官方 DeepSeek 的付费搜索**，并直接接管内置的 `web_search` / `web_fetch`（同名覆盖），不再额外注入其它网页工具名，零 LLM 额外调用、零 Token 消耗。插件使用 Node 22 原生 `fetch`，不需要 Python 或额外运行时。
+
+- 包名：`dsh-plugin-ai-super-free-search`
+- 分叉自：`huguangyu666/dsh-plugin-ai-super-search` 的 `main` @ `f89c679`（package 版本 `0.2.5`）
+- 当前版本：`0.3.0`
 - 类型：**bundle**（自带 `dsh.bundle.patch`）＋ 一个 GUI 设置面板（client 半）
 - 要求：DSH `>= 0.1.0-rc.6`、Node `>= 22.5`
 
@@ -10,17 +16,20 @@
 
 ## 安装
 
-本插件是 **bundle**：安装后它会把 `cordis.patch.yml` 作为一层配置补丁叠进 profile，并插入自己的插件行。用官方 CLI 装：
+本插件是 **bundle**：安装后它会把 `cordis.patch.yml` 作为一层配置补丁叠进 profile，并插入自己的插件行。本 fork 尚未发布到 npm，请用 GitHub Release 的 tgz、GitHub 仓库或本地 checkout 安装：
 
 ```sh
-# ① 从 npm 安装（推荐，包里已含可直接运行的 JavaScript）
-dsh plugin --profile <profile> add dsh-plugin-ai-super-search
+# 0. 如果之前装过上游或旧包名，先卸载，避免两个插件争抢 web_search / web_fetch
+dsh plugin --profile <profile> remove dsh-plugin-ai-super-search
+
+# ① 从 GitHub Release 的 tarball 安装（推荐）
+dsh plugin --profile <profile> add ./dsh-plugin-ai-super-free-search-0.3.0.tgz
 
 # ② 从本地 checkout 安装（开发用）
-dsh plugin --profile <profile> add /path/to/dsh-plugin-ai-super-search
+dsh plugin --profile <profile> add /path/to/dsh-plugin-ai-super-free-search
 
-# ③ 从 tarball 安装
-dsh plugin --profile <profile> add ./dsh-plugin-ai-super-search-0.2.5.tgz
+# ③ 从 GitHub 安装
+dsh plugin --profile <profile> add github:xizaoqpf/dsh-plugin-ai-super-free-search
 ```
 
 `dsh plugin` 就是转发给 profile 目录里的 pnpm，所以 pnpm 的动词都能用。因为包声明了 `dsh.bundle`，装完它会自动被追加进 profile 的 `dsh.profile.bundles`：
@@ -29,7 +38,7 @@ dsh plugin --profile <profile> add ./dsh-plugin-ai-super-search-0.2.5.tgz
 {
   "dsh": {
     "profile": {
-      "bundles": ["@deepseek-ai/dsh-base", "dsh-plugin-ai-super-search"]
+      "bundles": ["@deepseek-ai/dsh-base", "dsh-plugin-ai-super-free-search"]
     }
   }
 }
@@ -38,21 +47,21 @@ dsh plugin --profile <profile> add ./dsh-plugin-ai-super-search-0.2.5.tgz
 ### 装完先验证，再启动
 
 ```sh
-# 干跑：应能看到 dsh-plugin-ai-super-search 贡献的那一层
+# 干跑：应能看到 dsh-plugin-ai-super-free-search 贡献的那一层
 dsh --profile <profile> --dump-config
 
 # 正常启动
 dsh --profile <profile>
 ```
 
-启动后在**插件列表**里应能看到 `ai-super-search`（模块名 `dsh-plugin-ai-super-search`）处于 **active** 状态；工具列表里应出现 4 个 `ai_super_search_*` 工具。GUI 侧会在 **设置 →「🌐 AI 超级搜索与免费通道」** 多出一个面板。
+启动后在**插件列表**里应能看到 `ai-super-free-search`（模块名 `dsh-plugin-ai-super-free-search`）处于 **active** 状态；每个 Agent 的工具列表里 `web_search` / `web_fetch` 各只有一个（均由插件实现），不会再有 `ai_super_search_*` 之类的重复工具名。GUI 侧会在 **设置 →「AI 超级搜索 (免 Token)」** 多出一个面板。
 
-> 关键一步不能省：确认 profile 的 `node_modules/dsh-plugin-ai-super-search` **真的建出来了**。缺了它，loader 会**静默跳过整层 patch**、搜索悄悄回落官方付费通道且零报错 —— 详见 [排障](#排障为什么看着开着实际还是走官方付费搜索)。
+> 关键一步不能省：确认 profile 的 `node_modules/dsh-plugin-ai-super-free-search` **真的建出来了**。缺了它，loader 会**静默跳过整层 patch**、搜索悄悄回落官方付费通道且零报错 —— 详见 [排障](#排障为什么看着开着实际还是走官方付费搜索)。
 
 ### 卸载
 
 ```sh
-dsh plugin --profile <profile> remove dsh-plugin-ai-super-search
+dsh plugin --profile <profile> remove dsh-plugin-ai-super-free-search
 ```
 
 依赖和配置层会一起移除。
@@ -67,13 +76,7 @@ error: profile "desktop" is managed exclusively by the Electron application
 
 所以在桌面端请用 **设置 → 插件管理器** 安装/启停；`dsh plugin` 用于其它 profile（`web` / `acp` / `headless` / 自建 profile）。
 
-### 从 GitHub 安装（可选）
-
-```sh
-dsh plugin --profile <profile> add github:huguangyu666/dsh-plugin-ai-super-search
-```
-
-本插件直接加载 `src/` 中的 JavaScript，Git 安装无需执行 `prepare` 或为构建脚本配置 `allowBuilds`。
+从 Git 安装同样直接加载 `src/` 中的 JavaScript，无需执行 `prepare` 或为构建脚本配置 `allowBuilds`。
 
 ---
 
@@ -82,12 +85,21 @@ dsh plugin --profile <profile> add github:huguangyu666/dsh-plugin-ai-super-searc
 DSH 内置的 `web-search-deepseek` 会把每一次 `web_search` 变成一次完整的官方 DeepSeek Messages 模型请求（`deepseek-v4-flash` + 服务端 `web_search_20250305` 工具），不知不觉中扣除真金白银。
 
 本插件通过两层防护解决该问题：
-1. **接管 DSH 原生 `web_search` 工具**：通过 `cordis.patch.yml` 将 `web.searchProvider` 切换到本插件注册的 `tinyfish`，**内置 `web_search` 工具本身直接改走免费链路**，模型行为无需改变，成本直接归零！
-2. **提供专属独立工具组**：
-   - `ai_super_search_web_search`：免费搜索网页，支持 `TinyFish`（结构化免费 API）→ `AnySearch`（免 Key 匿名额度）→ `Bing`（免 Key 页面抓取）→ `Jina` → `DuckDuckGo Lite` 自动降级链。
-   - `ai_super_search_fetch_url`：Jina Reader（免费），失败回退直连 HTML，支持 URL 片段提取。
-   - `ai_super_search_local_files`：在允许根目录内安全搜索文本文件。
-   - `ai_super_search_code`：在允许根目录内搜索代码并返回语言、行号和上下文。
+1. **双重接管 DSH 原生 `web_search` / `web_fetch`**：通过 `cordis.patch.yml` 将 `web.searchProvider` 切换到本插件注册的 `tinyfish`、`web.fetchProvider` 切换到 `jina`；同时为每个 Agent 注册同名 `web_search` / `web_fetch` 并用 `tools.restrict({ deny })` 遮蔽内置定义，模型行为无需改变，成本直接归零。
+2. **不再额外注入重复工具**：`ai_super_search_*` 独立工具已移除，搜索（TinyFish → AnySearch → Bing → Jina → DuckDuckGo 自动降级）与抓取（Jina Reader → 直连 HTML）能力全部由同名 `web_search` / `web_fetch` 提供，避免同一能力在上下文里重复出现。
+
+---
+
+## 相对上游的主要改动（0.3.0）
+
+本 fork 基于上游 `huguangyu666/dsh-plugin-ai-super-search`（MIT）修改，完整变更记录见 [CHANGELOG.md](./CHANGELOG.md)：
+
+- **包名与插件标识**：改为 `dsh-plugin-ai-super-free-search` / `ai-super-free-search`，避免与上游同名插件冲突；provider id 仍是 `tinyfish` / `jina`，凭据引用名保持不变，已保存的 Key 无需重配。
+- **去重工具注入**：移除独立的 `ai_super_search_web_search` / `ai_super_search_fetch_url`，只保留每个 Agent 的同名 `web_search` / `web_fetch` 覆盖（并用 `tools.restrict({ deny })` 遮蔽内置定义），provider 接管保留作第二层保障。
+- **移除本地工具**：删除本地文件检索与代码检索能力，插件只负责联网搜索 / 网页抓取。
+- **修复工具注册重入**：对 Agent 级工具注册 / 遮蔽加统一重入锁，修复与 `@deepseek-ai/dsh-timeline` 等 `tools/change` 监听者叠加时，新建会话报 `tool registry inclusion cycle reaches ctx.tools` 的问题。
+- **Jina 独立代理**：设置页新增「使用代理访问 Jina」开关与代理地址（凭据 `DSH_JINA_PROXY_ENABLED` / `DSH_JINA_PROXY_URL`）；仅 Jina 请求走代理，按需加载 `undici.ProxyAgent`；已保存状态可回显，关闭时清除地址。
+- **许可证**：由 MIT 改为 MITNC-1.1（source-available，非 OSI 开源，含 Anthropic 排除条款），同时保留上游 MIT 声明。
 
 ---
 
@@ -120,12 +132,12 @@ DSH 内置的 `web-search-deepseek` 会把每一次 `web_search` 变成一次完
 - `ANYSEARCH_ZONE`：可选，`cn`（国内优先）/ `intl`（国际优先）。
 - `ANYSEARCH_LANGUAGE`：可选，检索语言。
 - `DSH_SEARCH_ENGINE`：首选搜索引擎，`tinyfish` / `anysearch` / `bing` / `jina` / `ddg`。
-- `DSH_SEARCH_ROOTS`：允许搜索的本地根目录（`;` 或 `:` 分隔）。
 - `DSH_JINA_API_KEY`：可选，Jina Search 的 API Key。
-- `DSH_SEARCH_MAX_FILES` / `DSH_SEARCH_MAX_BYTES` / `DSH_SEARCH_MAX_RESULTS`：本地搜索限额。
+- `DSH_JINA_PROXY_ENABLED`：设为 `1` 时，Jina 请求（`r.jina.ai` / `s.jina.ai`）走代理。
+- `DSH_JINA_PROXY_URL`：Jina 代理地址，例如 `http://127.0.0.1:7890`；仅对 Jina 生效。
 - `DSH_SEARCH_BLOCK_BENCHMARK=1`：严格模式，拦截 fake-ip 基准网段。
 
-> 上面这些 Key 也可以在 **GUI 设置面板 →「🌐 AI 超级搜索与免费通道」** 里填，走 `credentials` 服务保存，不必手动改环境变量。
+> 上面这些 Key 也可以在 **GUI 设置面板 →「AI 超级搜索 (免 Token)」** 里填，走 `credentials` 服务保存，不必手动改环境变量。
 
 ---
 
@@ -138,12 +150,12 @@ DSH 内置的 `web-search-deepseek` 会把每一次 `web_search` 变成一次完
 `package.json` 里 `dsh.profile.bundles` 列了名字，但如果 `node_modules/<名字>` 链接不存在（**别名对不上**、换了包名没重跑 `pnpm install`、DSH 升级后旧 link-projection 机制被移除…），loader 会把这个 bundle **整层跳过**，只在 stderr 印一行：
 
 ```
-dsh: skipping profile bundle "dsh-plugin-ai-super-search": …
+dsh: skipping profile bundle "dsh-plugin-ai-super-free-search": …
 ```
 
 后果：插件的 `cordis.patch.yml`（含 `web.searchProvider: tinyfish`）一起消失 → `web` 回落到 `dsh-base` 默认的 `deepseek-official` → **`web_search` 照常工作、但每一次都在走官方付费通道，全程零报错。**
 
-> 历史教训：本插件曾以别名 `@dsh-external/ai-super-search` 挂在 profile 里，而插件自带 patch 里 insert 的是真名 `dsh-plugin-ai-super-search`。DSH 升到 `0.2.0-rc.2` 后旧 link 失效 → 整层被静默跳过 → 白烧了一段时间的官方搜索费用。
+> 历史教训：上游插件曾以别名 `@dsh-external/ai-super-search` 挂在 profile 里，而上游自带 patch 里 insert 的是真名 `dsh-plugin-ai-super-search`。DSH 升到 `0.2.0-rc.2` 后旧 link 失效 → 整层被静默跳过 → 白烧了一段时间的官方搜索费用。本 fork 同样请确保 profile 里安装 / 引用的名字与 `cordis.patch.yml` 中的 `dsh-plugin-ai-super-free-search` 一致。
 
 ### 坑 2：`cordis.yml` 不是配置源，改它没用
 
@@ -153,17 +165,17 @@ profile 目录下的 `cordis.yml` **只是「空根补丁文件」**，loader �
 > `# each bundle in package.json's dsh.profile.bundles, then cordis.patch.yml, then any --patch overlays.`
 > `# Edit cordis.patch.yml, not this file.`
 
-有效的配置来源只有四层，按序叠加：**各 bundle 自带的 patch → profile 的 `cordis.patch.yml` → `$DSH_HOME/cordis.patch.yml` → `--patch` overlay**。往 `cordis.yml` 里写 `searchProvider: tinyfish` 或者手写一条 `ai-super-search` 条目，等于写在会被撕掉的草稿纸上。
+有效的配置来源只有四层，按序叠加：**各 bundle 自带的 patch → profile 的 `cordis.patch.yml` → `$DSH_HOME/cordis.patch.yml` → `--patch` overlay**。往 `cordis.yml` 里写 `searchProvider: tinyfish` 或者手写一条 `ai-super-free-search` 条目，等于写在会被撕掉的草稿纸上。
 
 ### 三步自检（确认真的改道了）
 
-1. **插件是否在线**：插件列表里应出现 `ai-super-search`（`dsh-plugin-ai-super-search`）且 fiber 为 `active`。若完全不在列表里 = 被坑 1 静默跳过了。
-2. **工具是否在册**：`ai_super_search_web_search` / `_fetch_url` / `_local_files` / `_code` 四个工具都应存在。
+1. **插件是否在线**：插件列表里应出现 `ai-super-free-search`（`dsh-plugin-ai-super-free-search`）且 fiber 为 `active`。若完全不在列表里 = 被坑 1 静默跳过了。
+2. **工具是否在册**：新建 Agent 的工具列表里 `web_search` / `web_fetch` 各只有一个，且执行的是插件实现（可用中文校验报错判断，例如空 `queries` 会报 `queries 至少需要一个非空搜索词`）；不应再出现 `ai_super_search_*` 工具名。
 3. **是否真的改道**：对**同一个 query**，比较内置 `web_search` 的返回与直接跑插件的结果集是否一致：
 
    ```bash
    node --input-type=module -e "
-   const { createSearchService } = await import('file:///…/dsh-plugin-ai-super-search/src/search.js');
+   const { createSearchService } = await import('file:///…/dsh-plugin-ai-super-free-search/src/search.js');
    const s = createSearchService();
    try { console.log(JSON.stringify(await s.webSearch({ query: '同一个测试词', limit: 5 })).slice(0,600)) }
    finally { await s.close() }"
@@ -203,11 +215,9 @@ Sources:
 Cite the relevant URLs above as markdown links in your answer.
 ```
 
-> 💡 **两条路径都有官方前端效果**：
-> 1. 内置 `web_search` 工具 —— 已由本插件的 `WebSearchProvider` 接管，原生享受官方卡片；
-> 2. `ai_super_search_web_search` 工具 —— 已挂载上述四件套，渲染同一套搜索卡片。
+> 💡 **官方前端效果**：`web_search` / `web_fetch` 已由 Agent 级同名工具覆盖，原生享受官方卡片。
 
-GUI 侧的设置面板由 `src/client.js` 注册（`settings.section` → `settings.ai-super-search.item`，占位者 `ai-super-search-form`），管 TinyFish / AnySearch / Jina 三类 Key、AnySearch 接口地址与区域、以及首选引擎。
+GUI 侧的设置面板由 `src/client.js` 注册（`settings.section` → `settings.ai-super-free-search.item`，占位者 `ai-super-free-search-form`），管 TinyFish / AnySearch / Jina 三类 Key、AnySearch 接口地址与区域、首选引擎，以及「使用代理访问 Jina」开关与代理地址。
 
 ---
 
@@ -217,7 +227,7 @@ GUI 侧的设置面板由 `src/client.js` 注册（`settings.section` → `setti
 # 复制源码到 lib/ 目录
 node build.mjs
 
-# 运行自动化单测（26 项）
+# 运行自动化单测（44 项）
 node --test test/*.test.mjs
 ```
 
@@ -229,6 +239,14 @@ node --test test/*.test.mjs
 
 - `peerDependencies` 让运行时的解析用**宿主安装的那一份**；范围必须写得足够宽（本插件用 `>=0.1.0-rc.6`）—— 因为 DSH 的兼容性检查是拿 peer 范围去比**运行时版本**，写死某个具体版本会被判为不兼容、整个 bundle 被跳过。
 - `devDependencies` 只服务于本仓库的类型检查与独立测试，不会被装进用户的 profile（依赖的 devDependencies 永远不会被安装）。
+
+---
+
+## 许可证
+
+- **本 fork 的代码与文档**：MITNC-1.1（SPDX：`LicenseRef-MITNC-1.1`），完整文本见 [LICENSE](./LICENSE)。该许可证基于 The Shop 的 MITNC-1.1，由 xizaoqpf 增加第 2(f) 条（对 Anthropic, Inc. 的命名排除）；它是 **source-available 许可证，不是 OSI 认可的开源许可证**，使用、分发或用于训练 / 抓取前请阅读全文并自行评估合规。
+- **上游项目及本 fork 中源自上游的部分**：MIT License，Copyright (c) 2026 huguangyu666，完整声明见 [NOTICE](./NOTICE)。
+- 分发本项目的副本或修改版时，请同时保留 `LICENSE` 与 `NOTICE`。
 
 ---
 

@@ -1,16 +1,6 @@
-import { promises as fs } from 'node:fs'
 import { lookup } from 'node:dns/promises'
 import { isIP } from 'node:net'
-import { delimiter, extname, isAbsolute, relative, resolve, sep } from 'node:path'
-
-const DEFAULT_EXTENSIONS = new Set(['.md', '.txt', '.json', '.csv', '.py', '.js', '.ts', '.tsx', '.jsx', '.go', '.rs', '.java', '.c', '.cc', '.cpp', '.h', '.hpp', '.sh', '.yaml', '.yml', '.toml'])
-const SKIP_DIRS = new Set(['.git', '.hg', '.svn', 'node_modules', '.venv', 'venv', 'env', '__pycache__', 'dist', 'build', 'target', '.idea', '.vscode'])
-const LANGUAGE_BY_EXT = {
-  '.py': 'python', '.js': 'javascript', '.jsx': 'javascript', '.ts': 'typescript', '.tsx': 'typescript',
-  '.go': 'go', '.rs': 'rust', '.java': 'java', '.c': 'c', '.cc': 'cpp', '.cpp': 'cpp', '.h': 'c',
-  '.hpp': 'cpp', '.sh': 'shell', '.bash': 'shell', '.yaml': 'yaml', '.yml': 'yaml', '.json': 'json',
-}
-const DEFAULTS = { maxFiles: 200, maxBytes: 2_000_000, maxResults: 50, timeoutMs: 20_000, maxRedirects: 3 }
+const DEFAULTS = { timeoutMs: 20_000, maxRedirects: 3 }
 
 /** TinyFish Search API 端点（可用 TINYFISH_SEARCH_BASE_URL 覆盖）。 */
 const TINYFISH_DEFAULT_BASE_URL = 'https://api.search.tinyfish.ai'
@@ -51,15 +41,6 @@ export class SearchError extends Error {
     this.code = code
     this.details = details
   }
-}
-
-export function isAllowedPath(candidate, roots) {
-  const target = resolve(String(candidate))
-  return (roots || []).some((root) => {
-    const base = resolve(String(root))
-    const rel = relative(base, target)
-    return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
-  })
 }
 
 function isPrivateIpv4(host) {
@@ -105,48 +86,10 @@ export function isBlockedHost(rawHost) {
   return false
 }
 
-function configuredRoots(input) {
-  const values = Array.isArray(input) && input.length > 0
-    ? input
-    : String(process.env.DSH_SEARCH_ROOTS || '').split(delimiter).filter(Boolean)
-  return [...new Set((values.length ? values : [process.cwd()]).map((value) => resolve(value)))]
-}
-
 function numberOption(value, fallback, min, max) {
   const number = Number(value)
   if (!Number.isFinite(number)) return fallback
   return Math.min(max, Math.max(min, Math.floor(number)))
-}
-
-function normalizeExtensions(values) {
-  if (!Array.isArray(values) || values.length === 0) return DEFAULT_EXTENSIONS
-  return new Set(values.map((value) => {
-    const ext = String(value).trim().toLowerCase()
-    return ext.startsWith('.') ? ext : `.${ext}`
-  }).filter(Boolean))
-}
-
-function languageFor(filePath) {
-  return LANGUAGE_BY_EXT[extname(filePath).toLowerCase()] || 'text'
-}
-
-async function safeRealpath(path) {
-  try {
-    return await fs.realpath(path)
-  } catch {
-    throw new SearchError(`目录不存在或不可读: ${path}`, 'path_unavailable')
-  }
-}
-
-async function resolveAllowedDirectory(input, roots) {
-  const requested = String(input || '.').trim() || '.'
-  const candidate = isAbsolute(requested) ? resolve(requested) : resolve(roots[0], requested)
-  if (!isAllowedPath(candidate, roots)) throw new SearchError('目录不在 DSH_SEARCH_ROOTS 允许范围内', 'path_denied')
-  const real = await safeRealpath(candidate)
-  if (!isAllowedPath(real, roots)) throw new SearchError('目录符号链接越过了允许根目录', 'path_denied')
-  const stat = await fs.stat(real)
-  if (!stat.isDirectory()) throw new SearchError('搜索目标不是目录', 'path_invalid')
-  return real
 }
 
 async function assertSafeUrl(input, options = {}) {
@@ -167,20 +110,52 @@ async function assertSafeUrl(input, options = {}) {
   return url
 }
 
-async function fetchText(url, options = {}) {
+/** 读取 Jina 代理配置：仅显式开启且地址非空时返回代理 URL。 */
+export function jinaProxyFromEnv(env = process.env) {
+  if (String(env?.DSH_JINA_PROXY_ENABLED || '').trim() !== '1') return ''
+  return String(env?.DSH_JINA_PROXY_URL || '').trim()
+}
+
+let undiciPromise
+const proxyAgents = new Map()
+
+/** 按需加载 undici 并缓存 ProxyAgent；非法地址或依赖缺失时返回 undefined。 */
+async function proxyDispatcher(rawProxy) {
+  const raw = String(rawProxy || '').trim()
+  if (!raw) return undefined
+  let parsed
+  try { parsed = new URL(raw) } catch { return undefined }
+  if (!['http:', 'https:'].includes(parsed.protocol)) return undefined
+  if (proxyAgents.has(raw)) return proxyAgents.get(raw)
+  try {
+    const undici = undiciPromise ??= import('undici')
+    const agent = new (await undici).ProxyAgent(raw)
+    proxyAgents.set(raw, agent)
+    return agent
+  } catch {
+    return undefined
+  }
+}
+
+export async function fetchText(url, options = {}) {
   const timeoutMs = numberOption(options.timeoutMs, DEFAULTS.timeoutMs, 1000, 120_000)
   const maxRedirects = numberOption(options.maxRedirects, DEFAULTS.maxRedirects, 0, 5)
+  const dispatcher = await proxyDispatcher(options.proxy)
   let current = await assertSafeUrl(url, options)
   for (let attempt = 0; attempt <= maxRedirects; attempt += 1) {
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), timeoutMs)
     try {
+      const signal = options.signal === undefined
+        ? controller.signal
+        : AbortSignal.any([options.signal, controller.signal])
       const response = await fetch(current, {
         method: options.method || 'GET',
         body: options.body,
         redirect: 'manual',
-        signal: controller.signal,
-        headers: { 'user-agent': 'dsh-ai-super-search/0.1', 'accept': 'text/html,text/plain,text/markdown,application/json,*/*;q=0.8', ...(options.headers || {}) },
+        signal,
+        ...(dispatcher === undefined ? {} : { dispatcher }),
+        headers: { 'user-agent': 'dsh-ai-super-free-search/0.1', 'accept': 'text/html,text/plain,text/markdown,application/json,*/*;q=0.8', ...(options.headers || {}) },
       })
       if (response.status >= 300 && response.status < 400) {
         const location = response.headers.get('location')
@@ -194,6 +169,7 @@ async function fetchText(url, options = {}) {
       return { url: current.toString(), text, status: response.status, contentType: response.headers.get('content-type') || '' }
     } catch (error) {
       if (error instanceof SearchError) throw error
+      if (options.signal?.aborted === true) throw new SearchError('请求已取消', 'aborted')
       const message = error?.name === 'AbortError' ? `请求超时（${timeoutMs}ms）` : String(error?.message || error)
       throw new SearchError(message, error?.name === 'AbortError' ? 'timeout' : 'network_error')
     } finally {
@@ -346,39 +322,6 @@ export function parseDdg(html, limit) {
   }
   return results
 }
-async function* walkFiles(root, extensions, limits) {
-  const queue = [root]
-  let visited = 0
-  while (queue.length && visited < limits.maxFiles) {
-    const current = queue.shift()
-    let entries
-    try { entries = await fs.readdir(current, { withFileTypes: true }) } catch { continue }
-    for (const entry of entries) {
-      if (visited >= limits.maxFiles) break
-      if (entry.isSymbolicLink()) continue
-      const fullPath = resolve(current, entry.name)
-      if (entry.isDirectory()) {
-        if (!SKIP_DIRS.has(entry.name.toLowerCase())) queue.push(fullPath)
-        continue
-      }
-      if (!entry.isFile() || !extensions.has(extname(entry.name).toLowerCase())) continue
-      let stat
-      try { stat = await fs.stat(fullPath) } catch { continue }
-      visited += 1
-      if (stat.size > limits.maxBytes) continue
-      yield fullPath
-    }
-  }
-}
-
-function snippetFor(content, query, width = 280) {
-  const source = String(content)
-  const index = source.toLowerCase().indexOf(String(query).toLowerCase())
-  if (index < 0) return source.slice(0, width)
-  const start = Math.max(0, index - Math.floor(width / 3))
-  return `${start > 0 ? '…' : ''}${source.slice(start, start + width)}${start + width < source.length ? '…' : ''}`
-}
-
 function normalizeQuery(value) {
   const query = String(value ?? '').trim()
   if (!query) throw new SearchError('query 不能为空', 'query_invalid')
@@ -387,12 +330,8 @@ function normalizeQuery(value) {
 }
 
 export function createSearchService(options = {}) {
-  const roots = configuredRoots(options.roots)
   const blockBenchmark = options.blockBenchmark ?? String(process.env.DSH_SEARCH_BLOCK_BENCHMARK || '') === '1'
   const limits = {
-    maxFiles: numberOption(options.maxFiles, numberOption(process.env.DSH_SEARCH_MAX_FILES, DEFAULTS.maxFiles, 1, 2000), 1, 2000),
-    maxBytes: numberOption(options.maxBytes, numberOption(process.env.DSH_SEARCH_MAX_BYTES, DEFAULTS.maxBytes, 1024, 20_000_000), 1024, 20_000_000),
-    maxResults: numberOption(options.maxResults, numberOption(process.env.DSH_SEARCH_MAX_RESULTS, DEFAULTS.maxResults, 1, 200), 1, 200),
     timeoutMs: numberOption(options.timeoutMs, DEFAULTS.timeoutMs, 1000, 120_000),
   }
 
@@ -420,41 +359,6 @@ export function createSearchService(options = {}) {
     if (closed) throw new SearchError('搜索服务已关闭', 'service_closed')
   }
 
-  async function searchLocalFiles({ query: rawQuery, directory = '.', fileTypes = [], limit } = {}) {
-    assertOpen()
-    const query = normalizeQuery(rawQuery)
-    const root = await resolveAllowedDirectory(directory, roots)
-    const maxResults = numberOption(limit, limits.maxResults, 1, limits.maxResults)
-    const results = []
-    const extensions = normalizeExtensions(fileTypes)
-    for await (const filePath of walkFiles(root, extensions, limits)) {
-      let content
-      try { content = await fs.readFile(filePath, 'utf8') } catch { continue }
-      if (!content.toLowerCase().includes(query.toLowerCase())) continue
-      results.push({ title: filePath.split(/[\\/]/).pop() || filePath, path: filePath, snippet: snippetFor(content, query), score: 1, source: 'local_file' })
-      if (results.length >= maxResults) break
-    }
-    return { query, directory: root, total: results.length, results, truncated: results.length >= maxResults }
-  }
-
-  async function searchCode({ query: rawQuery, directory = '.', fileTypes = [], limit } = {}) {
-    const response = await searchLocalFiles({ query: rawQuery, directory, fileTypes: fileTypes.length ? fileTypes : [...DEFAULT_EXTENSIONS], limit })
-    const results = []
-    for (const file of response.results) {
-      let content
-      try { content = await fs.readFile(file.path, 'utf8') } catch { continue }
-      const lines = content.split(/\r?\n/)
-      const query = String(rawQuery).toLowerCase()
-      for (let index = 0; index < lines.length; index += 1) {
-        if (!lines[index].toLowerCase().includes(query)) continue
-        results.push({ title: file.title, path: file.path, line: index + 1, language: languageFor(file.path), code: lines.slice(Math.max(0, index - 1), index + 2).join('\n'), score: 1, source: 'code' })
-        if (results.length >= numberOption(limit, limits.maxResults, 1, limits.maxResults)) break
-      }
-      if (results.length >= numberOption(limit, limits.maxResults, 1, limits.maxResults)) break
-    }
-    return { query: normalizeQuery(rawQuery), directory: response.directory, total: results.length, results, truncated: results.length >= numberOption(limit, limits.maxResults, 1, limits.maxResults) }
-  }
-
   /**
    * TinyFish Search API —— 官方明文承诺 `Search never draws from your wallet —
    * it's free at any balance, including $0.`，且直接返回结构化 JSON，
@@ -464,7 +368,7 @@ export function createSearchService(options = {}) {
    * Header: X-API-Key
    * 返回: { query, results: [{ position, site_name, title, snippet, url }], total_results, page }
    */
-  async function tinyfishSearch(query, maxResults, env = process.env) {
+  async function tinyfishSearch(query, maxResults, env = process.env, signal) {
     const apiKey = tinyfishKey(env)
     if (!apiKey) throw new SearchError('未配置 TINYFISH_API_KEY', 'no_key')
     const url = new URL(tinyfishBaseUrl(env))
@@ -479,6 +383,7 @@ export function createSearchService(options = {}) {
     const response = await fetchText(url.href, {
       timeoutMs: limits.timeoutMs,
       blockBenchmark,
+      signal,
       headers: { 'x-api-key': apiKey, accept: 'application/json' },
     })
     let body
@@ -515,7 +420,7 @@ export function createSearchService(options = {}) {
    * Headers: Authorization: Bearer <key>
    * Body: { query, max_results, format: 'json', zone }
    */
-  async function anysearchSearch(query, maxResults, allowAnonymous = false, env = process.env) {
+  async function anysearchSearch(query, maxResults, allowAnonymous = false, env = process.env, signal) {
     const apiKey = anysearchKey(env)
     if (!apiKey && !allowAnonymous) throw new SearchError('未配置 ANYSEARCH_API_KEY', 'no_key')
     const base = anysearchBaseUrl(env).replace(/\/+$/, '')
@@ -527,6 +432,7 @@ export function createSearchService(options = {}) {
       method: 'POST',
       timeoutMs: limits.timeoutMs,
       blockBenchmark,
+      signal,
       headers: {
         'content-type': 'application/json',
         accept: 'application/json',
@@ -582,11 +488,12 @@ export function createSearchService(options = {}) {
     return results
   }
 
-  async function bingSearch(query, maxResults) {
+  async function bingSearch(query, maxResults, signal) {
     const url = `https://cn.bing.com/search?q=${encodeURIComponent(query)}&setlang=zh-hans&count=${Math.min(maxResults, 20)}`
     const response = await fetchText(url, {
       timeoutMs: limits.timeoutMs,
       blockBenchmark,
+      signal,
       headers: {
         'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
         'accept-language': 'zh-CN,zh;q=0.9,en;q=0.8',
@@ -603,13 +510,14 @@ export function createSearchService(options = {}) {
     return results
   }
 
-  async function webSearch({ query: rawQuery, limit = 10 } = {}) {
+  async function webSearch({ query: rawQuery, limit = 10, signal } = {}) {
     assertOpen()
     const query = normalizeQuery(rawQuery)
     const maxResults = numberOption(limit, 10, 1, 50)
     const env = await effectiveEnv()
     const hasTinyfishKey = tinyfishKey(env) !== ''
     const preferred = String(env.DSH_SEARCH_ENGINE || '').trim().toLowerCase()
+    const jinaProxy = jinaProxyFromEnv(env)
 
     // 智能降级链，按「结果质量 + 免费程度」排序：
     //   1. 显式指定的引擎永远第一
@@ -631,23 +539,25 @@ export function createSearchService(options = {}) {
       try {
         let results
         if (name === 'tinyfish') {
-          results = await tinyfishSearch(query, maxResults, env)
+          results = await tinyfishSearch(query, maxResults, env, signal)
         } else if (name === 'anysearch') {
           // 无 Key 时以匿名身份请求（按 IP 每日免费额度），有 Key 则走鉴权额度
-          results = await anysearchSearch(query, maxResults, true, env)
+          results = await anysearchSearch(query, maxResults, true, env, signal)
         } else if (name === 'bing') {
-          results = await bingSearch(query, maxResults)
+          results = await bingSearch(query, maxResults, signal)
         } else if (name === 'jina') {
           const jinaKey = String(env.DSH_JINA_API_KEY || '').trim()
           const jina = await fetchText(`https://s.jina.ai/${encodeURIComponent(query)}`, {
             timeoutMs: limits.timeoutMs,
             blockBenchmark,
+            signal,
+            proxy: jinaProxy,
             headers: jinaKey ? { authorization: `Bearer ${jinaKey}` } : {},
           })
           results = parseJinaLinks(jina.text, maxResults)
           if (!results.length) throw new SearchError('Jina 无结果', 'no_results')
         } else {
-          const ddg = await fetchText(`https://lite.duckduckgo.com/lite/?q=${encodeURIComponent(query)}`, { timeoutMs: limits.timeoutMs, blockBenchmark, headers: { 'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' } })
+          const ddg = await fetchText(`https://lite.duckduckgo.com/lite/?q=${encodeURIComponent(query)}`, { timeoutMs: limits.timeoutMs, blockBenchmark, signal, headers: { 'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' } })
           results = parseDdg(ddg.text, maxResults)
           if (!results.length) throw new SearchError('DDG 无结果', 'no_results')
         }
@@ -657,10 +567,13 @@ export function createSearchService(options = {}) {
     }
     return { query, backend: 'none', total: 0, results: [], error: '所有搜索后端均失败或无结果', statuses }
   }
-  async function fetchUrl({ url: rawUrl, maxChars = 20_000 } = {}) {
+  async function fetchUrl({ url: rawUrl, maxChars = 20_000, signal } = {}) {
     assertOpen()
     const input = String(rawUrl || '').trim()
     if (!input) throw new SearchError('url 不能为空', 'url_invalid')
+    const env = await effectiveEnv()
+    const jinaKey = String(env.DSH_JINA_API_KEY || '').trim()
+    const jinaProxy = jinaProxyFromEnv(env)
     const original = await assertSafeUrl(input, { blockBenchmark })
     const baseUrl = new URL(original)
     const fragment = baseUrl.hash.slice(1)
@@ -668,17 +581,28 @@ export function createSearchService(options = {}) {
     let jinaError = null
     try {
       const jinaUrl = `https://r.jina.ai/${encodeURI(baseUrl.toString())}`
-      const response = await fetchText(jinaUrl, { timeoutMs: limits.timeoutMs, headers: { accept: 'text/plain' }, blockBenchmark })
-      let content = response.text.replace(/^Title:.*?\n\s*\n/i, '').replace(/^Markdown Content:\s*\n/i, '')
+      const response = await fetchText(jinaUrl, {
+        timeoutMs: limits.timeoutMs,
+        blockBenchmark,
+        signal,
+        proxy: jinaProxy,
+        headers: { accept: 'text/plain', ...(jinaKey ? { authorization: `Bearer ${jinaKey}` } : {}) },
+      })
+      // Jina Reader 的头部字段可能包含 Title / URL Source / Published Time，
+      // 统一剥掉，只保留正文；Markdown Content: 之后才是正文。
+      let content = response.text
+        .replace(/^(?:Title|URL Source|Published Time):[^\n]*\n?/gmi, '')
+        .replace(/^Markdown Content:\s*\n?/im, '')
+        .trim()
       content = extractMarkdownFragment(content, fragment)
       content = content.trim()
       if (content) {
         const capped = numberOption(maxChars, 20_000, 0, 200_000)
-        return { url: original.toString(), title: htmlTitle(content, baseUrl.hostname), content: capped > 0 ? content.slice(0, capped) : content, extraction: fragment ? 'jina_fragment' : 'jina', truncated: capped > 0 && content.length > capped }
+        return { url: original.toString(), statusCode: response.status, title: htmlTitle(content, baseUrl.hostname), content: capped > 0 ? content.slice(0, capped) : content, extraction: fragment ? 'jina_fragment' : 'jina', truncated: capped > 0 && content.length > capped }
       }
     } catch (error) { jinaError = error }
     try {
-      const response = await fetchText(baseUrl.toString(), { timeoutMs: limits.timeoutMs, blockBenchmark })
+      const response = await fetchText(baseUrl.toString(), { timeoutMs: limits.timeoutMs, blockBenchmark, signal })
       let content = response.contentType.includes('html') ? htmlMainText(response.text) : response.text.trim()
       if (fragment && response.contentType.includes('html')) {
         const id = decodeURIComponent(fragment).replace(/[^\w:.-]/g, '')
@@ -687,7 +611,7 @@ export function createSearchService(options = {}) {
       }
       if (!content) throw new SearchError('页面正文为空', 'empty_content')
       const capped = numberOption(maxChars, 20_000, 0, 200_000)
-      return { url: original.toString(), title: htmlTitle(response.text, baseUrl.hostname), content: capped > 0 ? content.slice(0, capped) : content, extraction: fragment ? 'direct_html_fragment' : 'direct_html', truncated: capped > 0 && content.length > capped, fallback: jinaError?.code || null }
+      return { url: original.toString(), statusCode: response.status, title: htmlTitle(response.text, baseUrl.hostname), content: capped > 0 ? content.slice(0, capped) : content, extraction: fragment ? 'direct_html_fragment' : 'direct_html', truncated: capped > 0 && content.length > capped, fallback: jinaError?.code || null }
     } catch (error) {
       if (jinaError) throw new SearchError(`网页抓取失败：${jinaError.message}; 直连失败：${error.message}`, 'fetch_failed')
       throw error
@@ -695,10 +619,7 @@ export function createSearchService(options = {}) {
   }
 
   return {
-    roots: [...roots],
     limits: { ...limits },
-    searchLocalFiles,
-    searchCode,
     webSearch,
     fetchUrl,
     async close() { closed = true },

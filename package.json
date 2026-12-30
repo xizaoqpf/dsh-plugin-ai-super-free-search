@@ -1,7 +1,7 @@
 {
-  "name": "dsh-plugin-ai-super-search",
-  "version": "0.2.5",
-  "description": "DSH 超级搜索 toolkit：集成 TinyFish 免费结构化检索、AnySearch (咸鱼君/mcxianyujun) REST 检索、Bing 免 Key 爬取、Jina 与 DuckDuckGo，彻底接管 DSH 原生 web_search，零 Token 消耗。",
+  "name": "dsh-plugin-ai-super-free-search",
+  "version": "0.3.0",
+  "description": "DSH 免费搜索插件（dsh-plugin-ai-super-search 的分叉）：以同名 web_search / web_fetch 接管 DSH 内置工具，集成 TinyFish、AnySearch、Bing、Jina 与 DuckDuckGo，支持 Jina 独立代理，零 Token 消耗。",
   "type": "module",
   "main": "src/index.js",
   "exports": {
@@ -17,9 +17,11 @@
     "src",
     "cordis.patch.yml",
     "README.md",
-    "LICENSE"
+    "CHANGELOG.md",
+    "LICENSE",
+    "NOTICE"
   ],
-  "license": "MIT",
+  "license": "LicenseRef-MITNC-1.1",
   "publishConfig": {
     "access": "public"
   },
@@ -48,6 +50,11 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/huguangyu666/dsh-plugin-ai-super-search.git"
-  }
+    "url": "https://github.com/xizaoqpf/dsh-plugin-ai-super-free-search.git"
+  },
+  "homepage": "https://github.com/xizaoqpf/dsh-plugin-ai-super-free-search#readme",
+  "bugs": {
+    "url": "https://github.com/xizaoqpf/dsh-plugin-ai-super-free-search/issues"
+  },
+  "author": "xizaoqpf (fork); huguangyu666 (upstream)"
 }

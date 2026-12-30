@@ -120,6 +120,6 @@ test('presentResult：出错或无来源时返回 undefined（走通用卡片）
 })
 
 test('formatError 形状稳定', () => {
-  assert.equal(formatError({ error: { code: 'no_key', message: '缺少密钥' } }), '[ai-super-search:no_key] 缺少密钥')
-  assert.equal(formatError({}), '[ai-super-search:error] 搜索失败')
+  assert.equal(formatError({ error: { code: 'no_key', message: '缺少密钥' } }), '[ai-super-free-search:no_key] 缺少密钥')
+  assert.equal(formatError({}), '[ai-super-free-search:error] 搜索失败')
 })

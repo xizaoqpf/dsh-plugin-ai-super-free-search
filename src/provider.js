@@ -14,7 +14,7 @@
  * 即使没有配 TinyFish key 也仍然能出结果。这样在 profile 里硬切
  * `searchProvider: tinyfish` 永远不会把搜索能力切死。
  *
- * @module dsh-plugin-ai-super-search/provider
+ * @module dsh-plugin-ai-super-free-search/provider
  */
 import { WebError } from '@deepseek-ai/dsh-web'
 
